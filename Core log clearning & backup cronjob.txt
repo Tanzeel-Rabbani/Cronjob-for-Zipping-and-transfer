@@ -1,0 +1,95 @@
+--------- zip_maker.sh -----------
+#!/bin/bash
+# This script will archive logs and send them to another machine.
+
+# Define log directory
+LOG_DIR="/home/iris/CoreSource/log"
+ARCHIVE_FILE="/tmp/log_archive_$(date +%F_%H-%M-%S).tar.gz"
+
+# Remote machine details
+REMOTE_USER="iris"
+REMOTE_HOST="10.100.52.229"
+REMOTE_DIR="/home/iris/CoreSource/"
+
+echo "🔍 Checking SSH connection to $REMOTE_USER@$REMOTE_HOST..."
+
+# Test SSH connection (non-interactive, no commands executed except 'exit')
+if ! ssh -o BatchMode=yes -o ConnectTimeout=5 "$REMOTE_USER@$REMOTE_HOST" exit 2>/dev/null; then
+    echo "❌ ERROR: Unable to connect to $REMOTE_USER@$REMOTE_HOST via SSH."
+    echo "➡️ Please ensure SSH is set up with passwordless authentication."
+    exit 1
+fi
+
+echo "✅ SSH connection successful. Proceeding..."
+
+# Check if there are files in the log directory
+if [ -z "$(ls -A "$LOG_DIR" 2>/dev/null)" ]; then
+    echo "ℹ️ No logs found in $LOG_DIR — nothing to archive."
+    exit 0
+fi
+
+# Create archive
+echo "📦 Creating archive..."
+tar -czf "$ARCHIVE_FILE" -C "$LOG_DIR" .
+if [ $? -ne 0 ]; then
+    echo "❌ Failed to create archive."
+    exit 1
+fi
+
+# Transfer the archive to remote host
+echo "🚀 Transferring archive to $REMOTE_USER@$REMOTE_HOST:$REMOTE_DIR..."
+scp "$ARCHIVE_FILE" "$REMOTE_USER@$REMOTE_HOST:$REMOTE_DIR"
+if [ $? -ne 0 ]; then
+    echo "❌ Transfer failed. Logs NOT deleted."
+    exit 1
+fi
+
+# Cleanup
+echo "✅ Transfer successful. Cleaning up..."
+rm -rf "$LOG_DIR"/*
+rm -f "$ARCHIVE_FILE"
+
+echo "🎯 Done."
+
+
+------------------sys_utilization_monitoring-----------------
+#!/bin/bash
+# schedule_capture.sh
+
+read -p "Enter a name for this stress cycle log file (e.g., stress_cycle_01): " log_name
+log_path="$HOME/top_logs/${log_name}.log"
+mkdir -p "$HOME/top_logs"
+> "$log_path"
+
+read -p "Enter interval in minutes between each capture: " interval
+read -p "Enter total duration in minutes for the cron job to run: " duration
+
+runs=$((duration / interval + 1))
+echo "Setting up $runs captures over $duration minutes (including immediate run)..."
+
+start_minute=$(date +%M)
+start_hour=$(date +%H)
+start_day=$(date +%d)
+start_month=$(date +%m)
+start_weekday="*"
+
+job_tag="#top_capture_$(date +%s)"
+
+# 🔹 Run first capture immediately
+$HOME/capture_metrics.sh "$log_path"
+
+for ((i = 1; i < runs; i++)); do
+    minute=$((10#$start_minute + i * interval))
+    hour=$start_hour
+    while [ $minute -ge 60 ]; do
+        minute=$((minute - 60))
+        hour=$((hour + 1))
+    done
+    cron_line="$minute $hour $start_day $start_month $start_weekday $HOME/capture_metrics.sh $log_path $job_tag"
+    (crontab -l 2>/dev/null; echo "$cron_line") | crontab -
+done
+
+echo "✅ First capture done immediately."
+echo "✅ Remaining captures scheduled via cron."
+echo "📂 Logs in: $log_path"
+~
